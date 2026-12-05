@@ -8,6 +8,18 @@ through the integration, so you never have to disconnect Home Assistant to chang
 It doesn't modify the integration. It's made of YAML packages, two small custom cards, and a
 dashboard config.
 
+## Screenshots
+
+Names, messages, routes and the map are blacked out.
+
+| Messages | Network |
+|---|---|
+| ![Messages tab](docs/screenshots/1-messages.png) | ![Network tab](docs/screenshots/2-network.png) |
+| **Repeater** | **Trace** |
+| ![Repeater tab](docs/screenshots/3-repeater.png) | ![Trace tab](docs/screenshots/4-trace.png) |
+
+<p align="center"><b>CLI</b><br><img src="docs/screenshots/5-cli.png" width="360" alt="CLI tab"></p>
+
 ## What you get
 
 | Tab | What's on it |

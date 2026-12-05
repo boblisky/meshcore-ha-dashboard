@@ -1,0 +1,93 @@
+# MeshCore message notifications -> your phone (notify.%%NOTIFY%%).
+# Toggles live on the MeshCore dashboard (Messages tab, "Phone notifications").
+
+input_boolean:
+  meshcore_notify_dm_contacts:
+    name: Direct messages from my contacts
+    icon: mdi:account-lock
+  meshcore_notify_dm_others:
+    name: Direct messages from non-contacts
+    icon: mdi:account-question
+  meshcore_notify_mentions:
+    name: Mentions of me (any channel)
+    icon: mdi:at
+%%CHANNEL_BOOLEANS%%
+  meshcore_notify_defaults_set:
+    name: MeshCore notify defaults applied
+    icon: mdi:cog
+
+automation:
+  # First start only: turn on DMs-from-contacts and mentions by default.
+  - id: meshcore_notify_defaults
+    alias: MeshCore - notification defaults (first run)
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: input_boolean.meshcore_notify_defaults_set
+        state: "off"
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id:
+            - input_boolean.meshcore_notify_dm_contacts
+            - input_boolean.meshcore_notify_mentions
+            - input_boolean.meshcore_notify_defaults_set
+
+  - id: meshcore_message_notify
+    alias: MeshCore - notify me of messages
+    mode: queued
+    max: 20
+    triggers:
+      - trigger: event
+        event_type: meshcore_message
+    variables:
+      d: "{{ trigger.event.data }}"
+      is_dm: "{{ d.get('message_type') == 'direct' }}"
+      pk: "{{ (d.get('pubkey_prefix') or '') | string | lower }}"
+      text: "{{ (d.get('message') or '') | string }}"
+      sender: "{{ d.get('sender_name') or (pk[:6] if pk else 'Unknown') }}"
+      channel: "{{ d.get('channel') or '' }}"
+      # "Contact" = added to the companion (the integration's contact picker).
+      is_contact: >
+        {{ pk != '' and (state_attr('select.meshcore_contact', 'options') or [])
+           | select('search', '\\(' ~ pk[:12] ~ '\\)') | list | count > 0 }}
+      # Repeater / room-server replies to commands (e.g. "OK - Advert sent")
+      is_node_reply: >
+        {% set ns = namespace(t='') %}
+        {% for s in states.binary_sensor | selectattr('attributes.pubkey_prefix', 'defined') %}
+          {% if pk and (s.attributes.get('pubkey_prefix') | string | lower).startswith(pk[:12]) %}
+            {% set ns.t = s.attributes.get('node_type_str') or '' %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.t == 'Repeater' }}
+      mentioned: "{{ '@[%%C_NAME%%]' in text }}"
+      ch_switch: "input_boolean.meshcore_notify_ch_{{ channel | lower | regex_replace('[^a-z0-9]+', '_') | trim('_') }}"
+      wanted: >
+        {% if d.get('outgoing') %}false
+        {% elif is_dm %}
+          {{ not is_node_reply and
+             ((is_contact and is_state('input_boolean.meshcore_notify_dm_contacts', 'on'))
+              or (not is_contact and is_state('input_boolean.meshcore_notify_dm_others', 'on'))) }}
+        {% else %}
+          {{ (mentioned and is_state('input_boolean.meshcore_notify_mentions', 'on'))
+             or is_state(ch_switch, 'on') }}
+        {% endif %}
+    conditions:
+      - condition: template
+        value_template: "{{ wanted | bool }}"
+    actions:
+      - action: notify.%%NOTIFY%%
+        data:
+          title: >
+            {% if is_dm %}🔒 {{ sender }}{{ '' if is_contact else ' (not a contact)' }}
+            {% else %}{{ '🔔 ' if mentioned }}#{{ channel }} · {{ sender }}{% endif %}
+          message: "{{ text }}"
+          data:
+            # iOS groups each chat / channel into its own thread
+            group: "{{ 'meshcore-dm-' ~ (pk[:12] or sender) if is_dm else 'meshcore-ch-' ~ channel }}"
+            url: /dashboard-meshcore/messages
+            push:
+              interruption-level: "{{ 'time-sensitive' if (is_dm or mentioned) else 'active' }}"

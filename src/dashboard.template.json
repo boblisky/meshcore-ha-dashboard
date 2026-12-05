@@ -1,0 +1,591 @@
+{
+  "title": "MeshCore",
+  "views": [
+    {
+      "title": "Messages",
+      "path": "messages",
+      "icon": "mdi:message-text",
+      "type": "masonry",
+      "cards": [
+        {
+          "type": "vertical-stack",
+          "cards": [
+            {
+              "type": "entities",
+              "title": "Send a message",
+              "state_color": true,
+              "entities": [
+                {
+                  "entity": "select.meshcore_recipient_type",
+                  "name": "Send to"
+                },
+                {
+                  "type": "conditional",
+                  "conditions": [
+                    {
+                      "entity": "select.meshcore_recipient_type",
+                      "state": "Channel"
+                    }
+                  ],
+                  "row": {
+                    "entity": "select.meshcore_channel",
+                    "name": "Channel"
+                  }
+                },
+                {
+                  "type": "conditional",
+                  "conditions": [
+                    {
+                      "entity": "select.meshcore_recipient_type",
+                      "state": "Contact"
+                    }
+                  ],
+                  "row": {
+                    "entity": "select.meshcore_contact",
+                    "name": "Contact"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "custom:meshcore-compose-card",
+              "rows": 3,
+              "max": 200
+            }
+          ]
+        },
+        {
+          "type": "vertical-stack",
+          "cards": [
+            {
+              "type": "entities",
+              "title": "Filter messages",
+              "entities": [
+                {
+                  "entity": "input_select.meshcore_message_filter",
+                  "name": "Show"
+                }
+              ]
+            },
+            {
+              "type": "markdown",
+              "title": "Messages",
+              "content": "{% from 'meshcore.jinja' import mc_route_md, mc_return_md, mc_is_contact %}\n{%- set f = states('input_select.meshcore_message_filter') -%}\n{%- set msgs = state_attr('sensor.meshcore_message_log','messages') or [] -%}\n{%- if f == 'Mentions of me' -%}{%- set msgs = msgs | selectattr('mention','defined') | selectattr('mention') | list -%}\n{%- elif f == 'Direct messages' -%}{%- set msgs = msgs | selectattr('type','eq','direct') | list -%}\n{%- elif f.startswith('Channel: ') -%}{%- set msgs = msgs | selectattr('ch','eq', f[9:]) | list -%}\n{%- elif f.startswith('From: ') -%}\n  {%- set who = f[6:] | regex_replace(' \\\\(not a contact\\\\)$', '') -%}\n  {%- set u = namespace(l=[]) -%}\n  {%- for m in msgs if (not m.out and m.from == who) or (m.out and m.type == 'direct' and m.get('to') == who) -%}{%- set u.l = u.l + [m] -%}{%- endfor -%}\n  {%- set msgs = u.l -%}\n{%- elif f == 'Direct: unknown senders' -%}\n  {%- set u = namespace(l=[]) -%}\n  {%- for m in msgs if m.type == 'direct' and not m.out and not mc_is_contact(m.get('pk'), m.get('from')) -%}{%- set u.l = u.l + [m] -%}{%- endfor -%}\n  {%- set msgs = u.l -%}\n{%- endif -%}\n{%- if f not in ['All', 'unknown', 'unavailable', ''] %}\n<sub>🔎 Filter: **{{ f }}** · {{ msgs | length }} shown</sub>\n\n{% endif -%}\n{%- for m in msgs[:40] %}\n{%- set dm = m.type == 'direct' %}\n{{ '🔔 ' if m.get('mention') }}{{ '🔒 ' if dm }}{% if m.out %}**➤ me**{% elif m.get('slat') is not none and m.get('slat') is defined %}**[{{ m.from }}](https://www.google.com/maps?q={{ m.slat }},{{ m.slon }})**{% else %}**{{ m.from }}**{% endif %}{% if not m.out and m.get('stype') in ['Repeater', 'Room Server'] %} <sub>{{ m.stype }}</sub>{% endif %}{% if dm %} → {{ ('**' ~ m.to ~ '**') if m.out else 'me' }} · _direct_{% else %} · _{{ m.ch }}_{% endif %} · <small>{{ as_timestamp(m.t) | timestamp_custom('%-m/%-d %-I:%M %p') }}</small>{% if m.get('sdist') is not none and m.get('sdist') is defined %} · <small>📏 {{ m.sdist }} mi</small>{% endif %}\n{{ m.text }}\n<sub>{% if m.out -%}\n{%- if dm %}{{ '✅ delivered' if m.ack else ('❌ no ack' if m.ack == false else 'sent') }}{% else %}{% if m.heard is not none %}heard by {{ m.heard }} repeater{{ '' if m.heard == 1 else 's' }}{% if m.hops %}: {{ mc_route_md(m.hops) | replace(' → ', ', ') }}{% endif %}{% else %}sent{% endif %}{% if m.get('counting') %} · ⏳ <i>still counting…</i>{% endif %}{% endif %}\n{%- else -%}\n{%- if dm and not mc_is_contact(m.get('pk'), m.get('from')) %}❔ not a contact · {% endif -%}\n{{ 'direct' if m.hc == 0 else m.hc ~ ' hop' ~ ('' if m.hc == 1 else 's') }}{% if m.get('route') == 'DIRECT' %} (routed){% endif %}{% if m.snr is not none %} · SNR {{ m.snr }}{% endif %}{% if m.rssi is not none %} · RSSI {{ m.rssi }}{% endif %}{% if m.get('pdist') %} · path ≈{{ m.pdist }} mi{% endif %}{% if m.get('scope') %} · scope {{ m.scope }}{% endif %}{% if m.hops %}<br>📍 {{ mc_route_md(m.hops) }}{% endif %}\n{%- endif %}{% if dm and not (m.out and not m.get('pk')) %}<br>{{ mc_return_md(m.get('pk'), (m.to if m.out else m.from)) }}{% endif %}</sub>\n\n---\n{%- else %}\n_No messages match. New ones appear here as they arrive._\n{%- endfor %}",
+              "card_mod": {
+                "style": "ha-markdown { display: block; max-height: 65vh; overflow-y: auto; padding-right: 8px; }"
+              }
+            }
+          ]
+        },
+        {
+          "type": "markdown",
+          "content": "<sub>📍 Path = the repeaters a packet went through, first hop → last (the one your radio heard). Names come from your contact list matched by key prefix; a trailing **?** means more than one repeater shares that prefix (the most recently heard one is shown), and **[ab]** means a repeater you have no contact for. Click a name to open its location.</sub>"
+        },
+        {
+          "type": "entities",
+          "title": "Phone notifications",
+          "state_color": true,
+          "entities": [
+            {
+              "entity": "input_boolean.meshcore_notify_dm_contacts",
+              "name": "DMs from my contacts"
+            },
+            {
+              "entity": "input_boolean.meshcore_notify_dm_others",
+              "name": "DMs from non-contacts"
+            },
+            {
+              "entity": "input_boolean.meshcore_notify_mentions",
+              "name": "Mentions of me"
+            },
+            {
+              "type": "section",
+              "label": "Channels"
+            },
+            "%%NOTIFY_CHANNELS%%"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Network",
+      "path": "network",
+      "icon": "mdi:access-point-network",
+      "type": "masonry",
+      "cards": [
+        {
+          "type": "horizontal-stack",
+          "cards": [
+            {
+              "type": "button",
+              "name": "Advert: Node",
+              "icon": "mdi:access-point",
+              "show_state": false,
+              "icon_height": "32px",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "meshcore.execute_command",
+                "data": {
+                  "command": "send_advert true"
+                },
+                "confirmation": {
+                  "text": "Send a flood advert from the companion node (%%C_NAME%%)?"
+                }
+              }
+            },
+            {
+              "type": "button",
+              "name": "Advert: Repeater",
+              "icon": "mdi:radio-tower",
+              "show_state": false,
+              "icon_height": "32px",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "meshcore.execute_command",
+                "data": {
+                  "command": "send_cmd %%R_KEY%% advert"
+                },
+                "confirmation": {
+                  "text": "Tell the repeater (%%R_NAME%%) to send a flood advert?"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "glance",
+          "title": "Companion (%%C_NAME%%)",
+          "columns": 4,
+          "state_color": true,
+          "entities": [
+            {
+              "entity": "sensor.meshcore_%%C_ID%%_node_status_%%C_SLUG%%",
+              "name": "Status"
+            },
+            {
+              "entity": "sensor.meshcore_%%C_ID%%_battery_percentage_%%C_SLUG%%",
+              "name": "Battery"
+            },
+            {
+              "entity": "sensor.meshcore_%%C_ID%%_node_count_%%C_SLUG%%",
+              "name": "Contacts"
+            },
+            {
+              "entity": "sensor.meshcore_%%C_ID%%_last_message_delivery_%%C_SLUG%%",
+              "name": "Last send"
+            },
+            {
+              "entity": "sensor.meshcore_%%C_ID%%_frequency_%%C_SLUG%%",
+              "name": "Freq"
+            },
+            {
+              "entity": "sensor.meshcore_%%C_ID%%_spreading_factor_%%C_SLUG%%",
+              "name": "SF"
+            },
+            {
+              "entity": "sensor.meshcore_%%C_ID%%_bandwidth_%%C_SLUG%%",
+              "name": "BW"
+            },
+            {
+              "entity": "sensor.meshcore_%%C_ID%%_tx_power_%%C_SLUG%%",
+              "name": "TX pwr"
+            }
+          ]
+        },
+        {
+          "type": "glance",
+          "title": "Repeater (%%R_NAME%%)",
+          "columns": 4,
+          "state_color": true,
+          "entities": [
+            {
+              "entity": "binary_sensor.meshcore_%%R_ID%%_online_%%R_SLUG%%",
+              "name": "Online"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_battery_percentage_%%R_SLUG%%",
+              "name": "Battery"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_bat_%%R_SLUG%%",
+              "name": "Volts"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_uptime_%%R_SLUG%%",
+              "name": "Uptime"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_noise_floor_%%R_SLUG%%",
+              "name": "Noise"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_last_snr_%%R_SLUG%%",
+              "name": "SNR"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_last_rssi_%%R_SLUG%%",
+              "name": "RSSI"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_airtime_utilization_%%R_SLUG%%",
+              "name": "Airtime"
+            }
+          ]
+        },
+        {
+          "type": "markdown",
+          "title": "Recently heard nodes (adverts)",
+          "content": "{% from 'meshcore.jinja' import mc_route_md %}\n{%- set ads = state_attr('sensor.meshcore_advert_log','adverts') or [] -%}\n{%- if ads %}\n| Node | Dist | Heard | Path (SNR) |\n|:--|--:|:--|:--|\n{%- for a in ads[:40] %}\n| {% if a.lat is not none %}[{{ a.n }}](https://www.google.com/maps?q={{ a.lat }},{{ a.lon }}){% else %}{{ a.n }}{% endif %}<br><sub>{{ a.type }}</sub> | {{ a.dist ~ ' mi' if a.dist is not none else '–' }} | {{ as_timestamp(a.t) | timestamp_custom('%-I:%M %p') }} | {% for r in a.rx %}{{ ('📤 ' ~ (r.route | lower) if (r.route | string).startswith('SENT') else ('direct' if not r.hops else mc_route_md(r.hops))) }}{% if r.snr is not none %} <sub>({{ r.snr }})</sub>{% endif %}{{ '<br>' if not loop.last }}{% endfor %} |\n{%- endfor %}\n{%- else %}\n_Waiting for adverts. Nodes appear here when your companion hears their advert, along with the path it took._\n{%- endif %}",
+          "card_mod": {
+            "style": "ha-markdown { display: block; max-height: 65vh; overflow-y: auto; padding-right: 8px; }"
+          }
+        },
+        {
+          "type": "map",
+          "title": "Repeaters",
+          "default_zoom": 8,
+          "hours_to_show": 0,
+          "entities": [
+            "%%MAP%%"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Repeater",
+      "path": "repeater",
+      "icon": "mdi:radio-tower",
+      "type": "masonry",
+      "cards": [
+        {
+          "type": "glance",
+          "title": "Repeater (%%R_NAME%%)",
+          "columns": 4,
+          "state_color": true,
+          "entities": [
+            {
+              "entity": "binary_sensor.meshcore_%%R_ID%%_online_%%R_SLUG%%",
+              "name": "Online"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_battery_percentage_%%R_SLUG%%",
+              "name": "Battery"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_bat_%%R_SLUG%%",
+              "name": "Volts"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_uptime_%%R_SLUG%%",
+              "name": "Uptime"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_noise_floor_%%R_SLUG%%",
+              "name": "Noise"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_last_snr_%%R_SLUG%%",
+              "name": "SNR"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_last_rssi_%%R_SLUG%%",
+              "name": "RSSI"
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_airtime_utilization_%%R_SLUG%%",
+              "name": "Airtime"
+            }
+          ]
+        },
+        {
+          "type": "horizontal-stack",
+          "cards": [
+            {
+              "type": "button",
+              "name": "Advert: Node",
+              "icon": "mdi:access-point",
+              "show_state": false,
+              "icon_height": "32px",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "meshcore.execute_command",
+                "data": {
+                  "command": "send_advert true"
+                },
+                "confirmation": {
+                  "text": "Send a flood advert from the companion node (%%C_NAME%%)?"
+                }
+              }
+            },
+            {
+              "type": "button",
+              "name": "Advert: Repeater",
+              "icon": "mdi:radio-tower",
+              "show_state": false,
+              "icon_height": "32px",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "meshcore.execute_command",
+                "data": {
+                  "command": "send_cmd %%R_KEY%% advert"
+                },
+                "confirmation": {
+                  "text": "Tell the repeater (%%R_NAME%%) to send a flood advert?"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "history-graph",
+          "title": "Battery",
+          "hours_to_show": 72,
+          "entities": [
+            "sensor.meshcore_%%R_ID%%_bat_%%R_SLUG%%",
+            "sensor.meshcore_%%C_ID%%_battery_voltage_%%C_SLUG%%"
+          ]
+        },
+        {
+          "type": "custom:apexcharts-card",
+          "graph_span": "48h",
+          "update_interval": "5min",
+          "header": {
+            "show": true,
+            "title": "Noise floor — last 48 h",
+            "show_states": true,
+            "colorize_states": true
+          },
+          "yaxis": [
+            {
+              "decimals": 0,
+              "apex_config": {
+                "title": {
+                  "text": "dBm"
+                }
+              }
+            }
+          ],
+          "apex_config": {
+            "stroke": {
+              "curve": "stepline",
+              "width": 2
+            },
+            "markers": {
+              "size": 3
+            }
+          },
+          "series": [
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_noise_floor_%%R_SLUG%%",
+              "name": "Noise floor",
+              "color": "#e67e22",
+              "extend_to": "now",
+              "fill_raw": "last"
+            }
+          ]
+        },
+        {
+          "type": "custom:apexcharts-card",
+          "graph_span": "30d",
+          "update_interval": "1h",
+          "header": {
+            "show": true,
+            "title": "Noise floor — 30 days"
+          },
+          "yaxis": [
+            {
+              "decimals": 0,
+              "apex_config": {
+                "title": {
+                  "text": "dBm"
+                }
+              }
+            }
+          ],
+          "series": [
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_noise_floor_%%R_SLUG%%",
+              "name": "Max",
+              "color": "#c0392b",
+              "statistics": {
+                "type": "max",
+                "period": "day"
+              },
+              "stroke_width": 1,
+              "extend_to": false
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_noise_floor_%%R_SLUG%%",
+              "name": "Average",
+              "color": "#e67e22",
+              "statistics": {
+                "type": "mean",
+                "period": "day"
+              },
+              "stroke_width": 3,
+              "extend_to": false
+            },
+            {
+              "entity": "sensor.meshcore_%%R_ID%%_noise_floor_%%R_SLUG%%",
+              "name": "Min",
+              "color": "#27ae60",
+              "statistics": {
+                "type": "min",
+                "period": "day"
+              },
+              "stroke_width": 1,
+              "extend_to": false
+            }
+          ],
+          "apex_config": {
+            "stroke": {
+              "curve": "straight"
+            },
+            "markers": {
+              "size": 5
+            }
+          }
+        },
+        {
+          "type": "history-graph",
+          "title": "Signal (SNR / RSSI)",
+          "hours_to_show": 48,
+          "entities": [
+            "sensor.meshcore_%%R_ID%%_last_snr_%%R_SLUG%%",
+            "sensor.meshcore_%%R_ID%%_last_rssi_%%R_SLUG%%"
+          ]
+        },
+        {
+          "type": "entities",
+          "title": "Traffic",
+          "entities": [
+            "sensor.meshcore_%%R_ID%%_nb_recv_rate_%%R_SLUG%%",
+            "sensor.meshcore_%%R_ID%%_nb_sent_rate_%%R_SLUG%%",
+            "sensor.meshcore_%%R_ID%%_recv_flood_rate_%%R_SLUG%%",
+            "sensor.meshcore_%%R_ID%%_sent_flood_rate_%%R_SLUG%%",
+            "sensor.meshcore_%%R_ID%%_flood_dups_rate_%%R_SLUG%%",
+            "sensor.meshcore_%%R_ID%%_recv_errors_rate_%%R_SLUG%%",
+            "sensor.meshcore_%%R_ID%%_tx_queue_len_%%R_SLUG%%",
+            "sensor.meshcore_%%R_ID%%_out_path_%%R_SLUG%%",
+            "sensor.meshcore_%%R_ID%%_ch1_temperature_%%R_SLUG%%",
+            "update.meshcore_%%R_ID%%_firmware",
+            "update.meshcore_%%C_ID%%_firmware"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Trace",
+      "path": "trace",
+      "icon": "mdi:map-marker-path",
+      "cards": [
+        {
+          "type": "entities",
+          "title": "Trace a route",
+          "entities": [
+            {
+              "entity": "input_select.meshcore_trace_target"
+            },
+            {
+              "type": "button",
+              "name": "Run trace",
+              "icon": "mdi:map-marker-path",
+              "action_name": "Run",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "script.meshcore_trace"
+              }
+            }
+          ]
+        },
+        {
+          "type": "entities",
+          "title": "Trace my own route",
+          "entities": [
+            {
+              "entity": "input_select.meshcore_trace_pick",
+              "name": "Repeater"
+            },
+            {
+              "type": "buttons",
+              "entities": [
+                {
+                  "entity": "script.meshcore_trace_route_add",
+                  "name": "Add",
+                  "icon": "mdi:plus-circle",
+                  "tap_action": {
+                    "action": "perform-action",
+                    "perform_action": "script.meshcore_trace_route_add"
+                  }
+                },
+                {
+                  "entity": "script.meshcore_trace_route_undo",
+                  "name": "Undo",
+                  "icon": "mdi:undo",
+                  "tap_action": {
+                    "action": "perform-action",
+                    "perform_action": "script.meshcore_trace_route_undo"
+                  }
+                },
+                {
+                  "entity": "script.meshcore_trace_route_clear",
+                  "name": "Clear",
+                  "icon": "mdi:close-circle",
+                  "tap_action": {
+                    "action": "perform-action",
+                    "perform_action": "script.meshcore_trace_route_clear"
+                  }
+                }
+              ]
+            },
+            {
+              "entity": "input_text.meshcore_trace_route",
+              "name": "Route (out to target)"
+            },
+            {
+              "type": "button",
+              "name": "Run trace",
+              "icon": "mdi:routes",
+              "action_name": "Run",
+              "tap_action": {
+                "action": "perform-action",
+                "perform_action": "script.meshcore_trace_custom"
+              }
+            },
+            {
+              "type": "section",
+              "label": "Pick a repeater and press Add for each hop, from Reap out to the target. Don't add the way back; it is added automatically. You can also type names or 2-character IDs, separated by commas."
+            }
+          ]
+        },
+        {
+          "type": "markdown",
+          "title": "Results",
+          "content": "{% set traces = state_attr('sensor.meshcore_trace_log', 'traces') or [] %}\n{% if not traces %}No traces yet. Pick a repeater above and press **Run trace**.{% endif %}\n{% for e in traces[:10] %}\n{% set age = (now() - as_datetime(e.t)).total_seconds() %}\n**{{ e.n }}** · {{ as_timestamp(e.t) | timestamp_custom('%-I:%M:%S %p') }}{% if e.ms is not none %} · {{ (e.ms / 1000) | round(1) }} s round trip{% endif %}\n\n{% if e.get('err') %}\n⚠️ Not sent: {{ e.err }}\n{% elif e.snr is none %}\n{% if age < 45 %}⏳ waiting for the trace to come back…{% else %}❌ **no reply** — lost somewhere along {{ (['You'] + e.names + ['You']) | join(' → ') }}{% endif %}\n{% else %}\n{% set hl = state_attr('zone.home','latitude') %}{% set ho = state_attr('zone.home','longitude') %}{% set lats = [hl] + (e.lats or []) + [hl] %}{% set lons = [ho] + (e.lons or []) + [ho] %}\n| Link | Distance | SNR | |\n|:--|--:|--:|:--|\n{% for s in e.snr %}{% set a = 'You' if loop.first else e.names[loop.index0 - 1] %}{% set b = e.names[loop.index0] if loop.index0 < e.names | length else 'You' %}{% set i = loop.index0 %}{% set ok = lats | length > i + 1 and lats[i] is not none and lats[i + 1] is not none %}| {{ a }} → {{ b }} | {{ ('%.1f mi' % distance(lats[i], lons[i], lats[i + 1], lons[i + 1])) if ok else '—' }} | {{ '%+.1f' % s }} dB | {{ '✅' if s >= 0 else ('⚠️ weak' if s >= -7.5 else '❌ at the limit') }} |\n{% endfor %}\n{% endif %}\n\n---\n{% endfor %}\n<sub>SNR = how clearly each radio heard the one before it. Your network runs SF7, which decodes down to about −7.5 dB. ✅ 0 dB or better is solid · ⚠️ −7.5 to 0 works but is weak · ❌ below that is unreliable. A \"?\" after a name means more than one repeater shares that ID.</sub>\n",
+          "card_mod": {
+            "style": "ha-markdown { display: block; max-height: 65vh; overflow-y: auto; padding-right: 8px; }"
+          }
+        }
+      ]
+    },
+    {
+      "title": "CLI",
+      "path": "cli",
+      "icon": "mdi:console",
+      "type": "masonry",
+      "cards": [
+        {
+          "type": "custom:meshcore-cli-card",
+          "title": "MeshCore CLI",
+          "companion_name": "%%C_NAME%%",
+          "repeaters": [
+            {
+              "name": "%%R_NAME%%",
+              "prefix": "%%R_KEY%%"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

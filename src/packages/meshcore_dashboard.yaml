@@ -1,0 +1,241 @@
+# MeshCore message + advert history for the MeshCore dashboard.
+# Builds rolling logs from the integration's events, with each hop of the
+# path resolved to a repeater name/location (custom_templates/meshcore.jinja).
+# Both sensors are excluded from the recorder (configuration.yaml) and restore
+# their attributes on restart by themselves.
+
+template:
+  # ---------------------------------------------------------------- messages
+  - triggers:
+      - trigger: event
+        event_type: meshcore_message
+        id: msg
+      - trigger: event
+        event_type: meshcore_delivery_update
+        id: upd
+    sensor:
+      - name: MeshCore Message Log
+        unique_id: meshcore_message_log
+        icon: mdi:message-text-clock
+        state: >
+          {% set n = this.attributes.messages | default([]) | length %}
+          {{ n if trigger.id == 'upd' else [n + 1, 60] | min }}
+        attributes:
+          messages: >
+            {% from 'meshcore.jinja' import mc_hops, mc_contact %}
+            {% set prev = this.attributes.messages | default([]) %}
+            {% set d = trigger.event.data %}
+            {% if trigger.id == 'msg' %}
+              {% set rx = d.rx_log_data | default([]) %}
+              {% set first = rx[0] if rx | length > 0 else {} %}
+              {% set hops = mc_hops(first.get('path') or '', first.get('path_hash_size') or 1) | from_json %}
+              {% set out = d.outgoing | default(false) %}
+              {% set who = {} if out else (mc_contact(d.get('pubkey_prefix'), d.get('sender_name')) | from_json) %}
+              {% set pts = namespace(l=[]) %}
+              {% if who.get('lat') is not none and who.get('lat') is defined %}
+                {% set pts.l = pts.l + [[who.lat, who.lon]] %}
+              {% endif %}
+              {% for hp in hops if hp.lat is not none %}
+                {% set pts.l = pts.l + [[hp.lat, hp.lon]] %}
+              {% endfor %}
+              {% set pd = namespace(t=0) %}
+              {% if not out and hops | length > 0 %}
+                {% set pts.l = pts.l + [[state_attr('zone.home', 'latitude') | float(0), state_attr('zone.home', 'longitude') | float(0)]] %}
+                {% for i in range(pts.l | length - 1) %}
+                  {% set pd.t = pd.t + distance(pts.l[i][0], pts.l[i][1], pts.l[i + 1][0], pts.l[i + 1][1]) | float(0) %}
+                {% endfor %}
+              {% endif %}
+              {% set txt = (d.get('message') or '') | string %}
+              {% set m = {
+                  't': d.timestamp | default(now().isoformat()),
+                  'type': d.message_type | default('?'),
+                  'out': out,
+                  'ch': d.channel | default(none),
+                  'from': d.sender_name or (d.pubkey_prefix | default('?'))[:6],
+                  'to': d.receiver_name | default(none),
+                  'pk': d.pubkey_prefix | default(none),
+                  'text': (d.message | default('')) | string,
+                  'hc': d.hop_count | default(hops | length),
+                  'snr': d.get('snr', first.get('snr')),
+                  'rssi': first.get('rssi'),
+                  'hops': hops,
+                  'id': d.send_id | default(none),
+                  'route': first.get('route_typename'),
+                  'scope': first.get('flood_scope'),
+                  'stype': who.get('type'),
+                  'slat': who.get('lat'),
+                  'slon': who.get('lon'),
+                  'sdist': (distance(who.lat, who.lon) | round(1)) if who.get('lat') is not none and who.get('lat') is defined else none,
+                  'pdist': (pd.t | round(0) | int) if pd.t > 0 else none,
+                  'mention': ('@[' ~ '%%C_NAME%%' ~ ']') in txt,
+                  'heard': none,
+                  'counting': (d.get('collecting') or false) if out else false,
+                  'ack': none } %}
+              {{ ([m] + prev)[:60] }}
+            {% else %}
+              {% set ns = namespace(out=[], done=false) %}
+              {% for m in prev %}
+                {% if not ns.done and m.out and d.send_id | default(none) and m.id == d.send_id %}
+                  {% set ns.done = true %}
+                  {% set via = namespace(v=[]) %}
+                  {% for r in d.rx_log_data | default([]) %}
+                    {% set hh = mc_hops(r.get('path') or '', r.get('path_hash_size') or 1) | from_json %}
+                    {% if hh | length > 0 %}
+                      {% set via.v = via.v + [hh[-1]] %}
+                    {% endif %}
+                  {% endfor %}
+                  {% set ns.out = ns.out + [dict(m, heard=d.repeater_count | default(m.heard),
+                                                   ack=d.ack_received | default(m.ack),
+                                                   counting=d.get('progressive') or false,
+                                                   hops=via.v if via.v else m.hops)] %}
+                {% else %}
+                  {% set ns.out = ns.out + [m] %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.out }}
+            {% endif %}
+
+  # ----------------------------------------------------------------- adverts
+  # Adverts heard over the air (RX log), plus this companion's own adverts the
+  # moment one is sent from HA (send_advert); repeats of our own advert that
+  # come back through repeaters are merged into that entry with their paths.
+  - triggers:
+      - trigger: event
+        event_type: meshcore_raw_event
+        event_data:
+          event_type: EventType.RX_LOG_DATA
+        id: rx
+      - trigger: event
+        event_type: call_service
+        event_data:
+          domain: meshcore
+          service: execute_command
+        id: sent
+    conditions:
+      - condition: template
+        value_template: >
+          {% set d = trigger.event.data %}
+          {% if trigger.id == 'sent' %}
+            {{ ((d.service_data or {}).get('command') or '') | string | trim is match('send_advert( |$)') }}
+          {% else %}
+            {{ d.payload is mapping
+               and d.payload.get('payload_typename') == 'ADVERT'
+               and (d.payload.get('adv_key') or '') != '' }}
+          {% endif %}
+    variables:
+      self_key: "%%C_KEY%%"
+      self_name: "%%C_NAME%%"
+    sensor:
+      - name: MeshCore Advert Log
+        unique_id: meshcore_advert_log
+        icon: mdi:access-point-network
+        state: >
+          {{ self_name if trigger.id == 'sent' else (trigger.event.data.payload.get('adv_name') or '?') }}
+        attributes:
+          adverts: >
+            {% from 'meshcore.jinja' import mc_hops %}
+            {% set prev = this.attributes.adverts | default([]) %}
+            {% if trigger.id == 'sent' %}
+              {% set cmd = (trigger.event.data.service_data or {}).get('command') | string %}
+              {% set lat = states('sensor.meshcore_%%C_ID%%_latitude_%%C_SLUG%%') | float(0) %}
+              {% set lon = states('sensor.meshcore_%%C_ID%%_longitude_%%C_SLUG%%') | float(0) %}
+              {% set has_loc = lat != 0 or lon != 0 %}
+              {% set e = {
+                  'k': self_key,
+                  'n': self_name ~ ' (this node)',
+                  'type': 'Companion',
+                  'ts': 0,
+                  'sent': as_timestamp(now()) | int,
+                  't': now().isoformat(),
+                  'lat': lat if has_loc else none,
+                  'lon': lon if has_loc else none,
+                  'dist': (distance(lat, lon) | round(1)) if has_loc else none,
+                  'rx': [{'hops': [], 'snr': none, 'rssi': none,
+                          'route': 'SENT ' ~ ('flood' if 'true' in cmd | lower else 'zero-hop')}] } %}
+              {{ ([e] + (prev | rejectattr('k', 'eq', self_key) | list))[:50] }}
+            {% else %}
+              {% set p = trigger.event.data.payload %}
+              {% set k = (p.get('adv_key') or '')[:12] %}
+              {% set hops = mc_hops(p.get('path') or '', p.get('path_hash_size') or 1) | from_json %}
+              {% set rcv = {'hops': hops, 'snr': p.get('snr'), 'rssi': p.get('rssi'),
+                            'route': p.get('route_typename') or '?'} %}
+              {% set old = prev | selectattr('k', 'eq', k) | list %}
+              {% set lat = p.get('adv_lat') | float(0) %}
+              {% set lon = p.get('adv_lon') | float(0) %}
+              {% set has_loc = lat != 0 or lon != 0 %}
+              {% set ats = p.get('adv_timestamp') or 0 %}
+              {% set own_recent = old and old[0].ts == 0 and old[0].get('sent')
+                   and (as_timestamp(now()) - old[0].sent) < 120 %}
+              {% if old and (old[0].ts == ats or own_recent) %}
+                {% set e = dict(old[0], ts=ats, rx=(old[0].rx + [rcv])[:5], t=now().isoformat()) %}
+              {% else %}
+                {% set e = {
+                    'k': k,
+                    'n': (p.get('adv_name') or '?') ~ (' (this node)' if k == self_key else ''),
+                    'type': {1: 'Client', 2: 'Repeater', 3: 'Room', 4: 'Sensor'}.get(p.get('adv_type') | int(0), '?'),
+                    'ts': ats,
+                    't': now().isoformat(),
+                    'lat': lat if has_loc else none,
+                    'lon': lon if has_loc else none,
+                    'dist': (distance(lat, lon) | round(1)) if has_loc else none,
+                    'rx': [rcv] } %}
+              {% endif %}
+              {{ ([e] + (prev | rejectattr('k', 'eq', k) | list))[:50] }}
+            {% endif %}
+
+# ------------------------------------------------------------ feed filter
+input_select:
+  meshcore_message_filter:
+    name: MeshCore message filter
+    icon: mdi:filter-variant
+    options:
+      - All
+
+automation:
+  - id: meshcore_message_filter_options
+    alias: MeshCore - refresh message filter choices
+    mode: queued
+    max: 3
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: sensor.meshcore_message_log
+      - trigger: state
+        entity_id: select.meshcore_channel
+        attribute: options
+      - trigger: state
+        entity_id: select.meshcore_contact
+        attribute: options
+    variables:
+      choices: >
+        {% from 'meshcore.jinja' import mc_is_contact %}
+        {% set msgs = state_attr('sensor.meshcore_message_log', 'messages') or [] %}
+        {% set chans = (state_attr('select.meshcore_channel', 'options') or [])
+             | reject('search', '^\\(unused\\)') | map('regex_replace', ' \\(\\d+\\)$', '') | list %}
+        {% set chans = (chans + (msgs | selectattr('ch') | map(attribute='ch') | list)) | unique | list %}
+        {% set contacts = (state_attr('select.meshcore_contact', 'options') or [])
+             | reject('eq', 'Select a contact...') | map('regex_replace', ' \\([0-9a-f]+\\)$', '') | list %}
+        {% set dm = namespace(known=[], unknown=[]) %}
+        {% for m in msgs | selectattr('type', 'eq', 'direct') | rejectattr('out') %}
+          {% if mc_is_contact(m.get('pk'), m.get('from')) %}
+            {% set dm.known = dm.known + [m.from] %}
+          {% else %}
+            {% set dm.unknown = dm.unknown + [m.from ~ ' (not a contact)'] %}
+          {% endif %}
+        {% endfor %}
+        {% set people = (contacts + dm.known) | unique | sort | list + (dm.unknown | unique | sort | list) %}
+        {{ (['All', 'Mentions of me']
+            + (['Direct messages'] if (dm.known or dm.unknown or (msgs | selectattr('type', 'eq', 'direct') | list)) else [])
+            + (['Direct: unknown senders'] if dm.unknown else [])
+            + (chans | map('regex_replace', '^', 'Channel: ') | list)
+            + (people | map('regex_replace', '^', 'From: ') | list)) | unique | list }}
+    conditions:
+      - condition: template
+        value_template: "{{ choices != state_attr('input_select.meshcore_message_filter', 'options') }}"
+    actions:
+      - action: input_select.set_options
+        target:
+          entity_id: input_select.meshcore_message_filter
+        data:
+          options: "{{ choices }}"

@@ -1,0 +1,333 @@
+# MeshCore trace tool (MeshCore dashboard, "Trace" tab).
+# Picks repeaters seen in recent message/advert paths, builds a round-trip
+# trace path from the route they were heard on (1-byte hashes, like the app),
+# sends it with execute_command send_trace, and logs the per-hop SNR reply
+# (meshcore_raw_event TRACE_DATA).
+
+template:
+  # Repeaters we know a route to: label -> round-trip path
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - sensor.meshcore_message_log
+          - sensor.meshcore_advert_log
+    sensor:
+      - name: MeshCore Trace Targets
+        unique_id: meshcore_trace_targets
+        icon: mdi:map-marker-path
+        state: "{{ this.attributes.targets | default([]) | length }}"
+        attributes:
+          targets: >
+            {% set ns = namespace(c=[]) %}
+            {# routes from incoming channel messages: each named hop, plus hops after it #}
+            {% for m in state_attr('sensor.meshcore_message_log', 'messages') or [] %}
+              {% if not m.out %}
+                {% set hops = m.hops or [] %}
+                {% for i in range(hops | length) %}
+                  {% set h = hops[i] %}
+                  {% if h.n != '?' %}
+                    {% set tail = hops[i + 1:] %}
+                    {% set ns.c = ns.c + [{'n': h.n ~ ('?' if h.c > 1 else ''), 'h': h.h[:2],
+                         'tail': tail | map(attribute='h') | map('regex_replace', '^(..).*$', '\\1') | list,
+                         'tnames': tail | map(attribute='n') | list,
+                         'lat': h.lat, 'lon': h.lon,
+                         'tlat': tail | map(attribute='lat') | list,
+                         'tlon': tail | map(attribute='lon') | list}] %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+            {% endfor %}
+            {# repeater adverts: the repeater itself, plus hops it was heard through #}
+            {% for a in state_attr('sensor.meshcore_advert_log', 'adverts') or [] %}
+              {% for r in a.rx or [] %}
+                {% set hops = r.hops or [] %}
+                {% if a.type == 'Repeater' %}
+                  {% set ns.c = ns.c + [{'n': a.n, 'h': a.k[:2],
+                       'tail': hops | map(attribute='h') | map('regex_replace', '^(..).*$', '\\1') | list,
+                       'tnames': hops | map(attribute='n') | list,
+                       'lat': a.get('lat'), 'lon': a.get('lon'),
+                       'tlat': hops | map(attribute='lat') | list,
+                       'tlon': hops | map(attribute='lon') | list}] %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {% set ns2 = namespace(out=[]) %}
+            {% for c in ns.c %}
+              {% set ns2.out = ns2.out + [dict(c, len=c.tail | length)] %}
+            {% endfor %}
+            {% set ns3 = namespace(out=[]) %}
+            {% for c in ns2.out %}
+              {% set ns3.out = ns3.out + [{
+                  'n': c.n, 'key': c.n | replace('?', ''), 'amb': 1 if '?' in c.n else 0, 'len': c.len,
+                  'path': ((c.tail | reverse | list) + [c.h] + c.tail) | join(''),
+                  'names': (c.tnames | reverse | list) + [c.n] + c.tnames,
+                  'lats': (c.tlat | reverse | list) + [c.lat] + c.tlat,
+                  'lons': (c.tlon | reverse | list) + [c.lon] + c.tlon}] %}
+            {% endfor %}
+            {# keep repeaters seen before, so they don't drop off when old messages roll out of the log #}
+            {% for p in this.attributes.targets | default([]) %}
+              {% set ns3.out = ns3.out + [dict(p, key=p.n | replace('?', ''), amb=1 if '?' in p.n else 0,
+                                               len=((p.path | length) // 2 - 1) // 2)] %}
+            {% endfor %}
+            {% set ns4 = namespace(out=[]) %}
+            {% for c in ns3.out | sort(attribute='len,amb') | unique(attribute='key') %}
+              {% set ns4.out = ns4.out + [{
+                  'label': c.n ~ ' · ' ~ (c.len + 1) ~ (' hop' if c.len == 0 else ' hops'),
+                  'n': c.n, 'path': c.path, 'names': c.names, 'lats': c.lats, 'lons': c.lons}] %}
+            {% endfor %}
+            {{ ns4.out[:120] }}
+
+  # Trace results (newest first)
+  - triggers:
+      - trigger: event
+        event_type: meshcore_trace_started
+        id: start
+      - trigger: event
+        event_type: meshcore_raw_event
+        event_data:
+          event_type: EventType.TRACE_DATA
+        id: data
+    sensor:
+      - name: MeshCore Trace Log
+        unique_id: meshcore_trace_log
+        icon: mdi:map-marker-path
+        state: "{{ now().isoformat() }}"
+        attributes:
+          traces: >
+            {% set prev = this.attributes.traces | default([]) %}
+            {% set d = trigger.event.data %}
+            {% if trigger.id == 'start' %}
+              {{ ([{'tag': d.tag | int, 't': now().isoformat(), 'n': d.n, 'names': d.names,
+                    'lats': d.get('lats') or [], 'lons': d.get('lons') or [],
+                    'path': d.path, 'err': d.get('err'), 'snr': none, 'ms': none}] + prev)[:15] }}
+            {% else %}
+              {% set p = d.payload if d.payload is mapping else {} %}
+              {% set tag = p.get('tag') | int(-1) %}
+              {% set ns = namespace(out=[]) %}
+              {% for e in prev %}
+                {% if e.tag == tag and e.snr is none %}
+                  {% set ms = ((now() - as_datetime(e.t)).total_seconds() * 1000) | int %}
+                  {% set ns.out = ns.out + [dict(e, snr=(p.get('path') or []) | map(attribute='snr') | list, ms=ms)] %}
+                {% else %}
+                  {% set ns.out = ns.out + [e] %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.out }}
+            {% endif %}
+
+input_text:
+  meshcore_trace_route:
+    name: My route
+    icon: mdi:routes
+    max: 255
+    initial: ""
+
+input_select:
+  meshcore_trace_pick:
+    name: Repeater
+    icon: mdi:radio-tower
+    options:
+      - "(loading)"
+  meshcore_trace_target:
+    name: Trace to
+    icon: mdi:radio-tower
+    options:
+      - "(waiting for routes)"
+
+script:
+  meshcore_trace:
+    alias: MeshCore - trace route
+    icon: mdi:map-marker-path
+    mode: single
+    sequence:
+      - variables:
+          sel: "{{ states('input_select.meshcore_trace_target') }}"
+          t: >
+            {{ (state_attr('sensor.meshcore_trace_targets', 'targets') or [])
+               | selectattr('label', 'eq', sel) | list | first | default({}) }}
+          tag: "{{ ((now().timestamp() * 1000) | int) % 2000000000 + (range(1, 1000) | random) }}"
+      - condition: template
+        value_template: "{{ t.get('path', '') != '' }}"
+      - event: meshcore_trace_started
+        event_data:
+          tag: "{{ tag }}"
+          n: "{{ t.n }}"
+          names: "{{ t.names }}"
+          path: "{{ t.path }}"
+          lats: "{{ t.lats }}"
+          lons: "{{ t.lons }}"
+      - action: meshcore.execute_command
+        data:
+          command: "send_trace 0 {{ tag }} 0 {{ t.path }}"
+
+  # Trace along a route typed by hand: repeater names (or part of a name) or
+  # 2-character IDs, separated by commas, from the first hop out to the target.
+  # The way back is the same route reversed.
+  meshcore_trace_custom:
+    alias: MeshCore - trace my route
+    icon: mdi:routes
+    mode: single
+    sequence:
+      - variables:
+          r: >
+            {% set nodes = states.binary_sensor
+                 | selectattr('attributes.pubkey_prefix', 'defined')
+                 | selectattr('attributes.node_type_str', 'defined')
+                 | selectattr('attributes.node_type_str', 'in', ['Repeater', 'Room Server'])
+                 | list %}
+            {% set toks = states('input_text.meshcore_trace_route').split(',')
+                 | map('trim') | reject('eq', '') | list %}
+            {% set ns = namespace(h=[], n=[], la=[], lo=[], err='') %}
+            {% for t in toks %}
+              {% set tl = t | lower %}
+              {% set kid = tl | regex_findall('\\[([0-9a-f]{2,})\\]\\s*$') %}
+              {% set tl = (tl | regex_replace('\\s*\\[[0-9a-f]{2,}\\]\\s*$', '')) if kid else tl %}
+              {% set ex = namespace(l=[]) %}{% set co = namespace(l=[]) %}
+              {% for nd in nodes %}
+                {% set nm = (nd.attributes.get('adv_name') or '') | lower %}
+                {% if kid %}
+                  {% if (nd.attributes.pubkey_prefix | lower).startswith(kid[0]) %}{% set ex.l = ex.l + [nd] %}{% endif %}
+                {% elif tl is match('^[0-9a-f]{2}$') %}
+                  {% if (nd.attributes.pubkey_prefix | lower).startswith(tl) %}{% set ex.l = ex.l + [nd] %}{% endif %}
+                {% elif nm == tl %}{% set ex.l = ex.l + [nd] %}
+                {% elif tl in nm %}{% set co.l = co.l + [nd] %}
+                {% endif %}
+              {% endfor %}
+              {% set m = ex.l if ex.l else co.l %}
+              {% if kid and m | length > 1 %}
+                {% set m = (m | selectattr('attributes.adv_name', 'defined') | selectattr('attributes.adv_name', 'eq', t | regex_replace('\\s*\\[[0-9a-fA-F]{2,}\\]\\s*$', '')) | list or m)[:1] %}
+              {% endif %}
+              {% if not tl is match('^[0-9a-f]{2}$') %}
+                {% if m | length > 1 and not ns.err %}
+                  {% set ns.err = '"' ~ t ~ '" matches ' ~ (m | map(attribute='attributes.adv_name') | list | join(', ')) ~ '. Type more of the name.' %}
+                {% elif not m and not ns.err %}
+                  {% set ns.err = 'No repeater named "' ~ t ~ '".' %}
+                {% endif %}
+              {% endif %}
+              {% if m | length == 1 %}
+                {% set a = m[0].attributes %}
+                {% set ns.h = ns.h + [(a.pubkey_prefix | lower)[:2]] %}
+                {% set ns.n = ns.n + [a.adv_name] %}
+                {% set la = a.get('adv_lat') | float(0) %}{% set lo = a.get('adv_lon') | float(0) %}
+                {% set ns.la = ns.la + [la if (la != 0 or lo != 0) else none] %}
+                {% set ns.lo = ns.lo + [lo if (la != 0 or lo != 0) else none] %}
+              {% elif tl is match('^[0-9a-f]{2}$') %}
+                {% set ns.h = ns.h + [tl] %}
+                {% set ns.n = ns.n + ['[' ~ tl ~ ']' ~ ('?' if m | length > 1 else '')] %}
+                {% set ns.la = ns.la + [none] %}{% set ns.lo = ns.lo + [none] %}
+              {% endif %}
+            {% endfor %}
+            {% if not toks %}{% set ns.err = 'Type a route first, e.g. Repeater A, Repeater B' %}{% endif %}
+            {% set back = ns.h[:-1] | reverse | list %}
+            {{ {'err': ns.err,
+                'n': ns.n | join(' → ') if ns.n else '(my route)',
+                'path': (ns.h + back) | join(''),
+                'names': ns.n + (ns.n[:-1] | reverse | list),
+                'lats': ns.la + (ns.la[:-1] | reverse | list),
+                'lons': ns.lo + (ns.lo[:-1] | reverse | list)} }}
+          tag: "{{ ((now().timestamp() * 1000) | int) % 2000000000 + (range(1, 1000) | random) }}"
+      - event: meshcore_trace_started
+        event_data:
+          tag: "{{ tag }}"
+          n: "✍️ {{ r.n }}"
+          names: "{{ r.names }}"
+          path: "{{ r.path }}"
+          lats: "{{ r.lats }}"
+          lons: "{{ r.lons }}"
+          err: "{{ r.err }}"
+      - condition: template
+        value_template: "{{ r.err == '' and r.path != '' }}"
+      - action: meshcore.execute_command
+        data:
+          command: "send_trace 0 {{ tag }} 0 {{ r.path }}"
+
+  meshcore_trace_route_add:
+    alias: MeshCore - add repeater to my route
+    icon: mdi:plus
+    mode: queued
+    sequence:
+      - variables:
+          cur: "{{ states('input_text.meshcore_trace_route') | trim }}"
+          pick: "{{ states('input_select.meshcore_trace_pick') }}"
+      - condition: template
+        value_template: "{{ '[' in pick }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.meshcore_trace_route
+        data:
+          value: "{{ (cur ~ ', ' ~ pick if cur else pick)[:255] }}"
+
+  meshcore_trace_route_undo:
+    alias: MeshCore - remove last repeater from my route
+    icon: mdi:undo
+    mode: queued
+    sequence:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.meshcore_trace_route
+        data:
+          value: >
+            {% set parts = states('input_text.meshcore_trace_route').split(',') | map('trim') | reject('eq', '') | list %}
+            {{ parts[:-1] | join(', ') }}
+
+  meshcore_trace_route_clear:
+    alias: MeshCore - clear my route
+    icon: mdi:close
+    sequence:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.meshcore_trace_route
+        data:
+          value: ""
+
+automation:
+  - id: meshcore_trace_pick_options
+    alias: MeshCore - repeater picker list
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/30"
+    actions:
+      - delay: 30
+      - variables:
+          opts: >
+            {% set ns = namespace(o=[]) %}
+            {% for s in states.binary_sensor
+                 | selectattr('attributes.pubkey_prefix', 'defined')
+                 | selectattr('attributes.node_type_str', 'defined')
+                 | selectattr('attributes.node_type_str', 'in', ['Repeater', 'Room Server']) %}
+              {% set ns.o = ns.o + [(s.attributes.get('adv_name') or '?') ~ ' [' ~ (s.attributes.pubkey_prefix | lower)[:6] ~ ']'] %}
+            {% endfor %}
+            {{ ns.o | unique | sort(case_sensitive=false) | list }}
+      - condition: template
+        value_template: "{{ opts | count > 0 }}"
+      - action: input_select.set_options
+        target:
+          entity_id: input_select.meshcore_trace_pick
+        data:
+          options: "{{ opts }}"
+
+  - id: meshcore_trace_target_options
+    alias: MeshCore - trace target list
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: sensor.meshcore_trace_targets
+    actions:
+      - delay: 2
+      - variables:
+          opts: >
+            {{ (state_attr('sensor.meshcore_trace_targets', 'targets') or []) | map(attribute='label') | list }}
+      - condition: template
+        value_template: "{{ opts | count > 0 }}"
+      - action: input_select.set_options
+        target:
+          entity_id: input_select.meshcore_trace_target
+        data:
+          options: "{{ opts }}"

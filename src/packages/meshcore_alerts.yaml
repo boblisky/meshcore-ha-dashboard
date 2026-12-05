@@ -1,0 +1,81 @@
+# MeshCore repeater alerts -> your phone (notify.%%NOTIFY%%).
+# Repeater "%%R_NAME%%" (battery / solar powered).
+
+automation:
+  - id: meshcore_repeater_offline_alert
+    alias: MeshCore - repeater offline alert
+    description: Notify me when %%R_NAME%% has not been reachable for 3 hours.
+    mode: single
+    triggers:
+      # Template trigger keeps counting while the state moves between
+      # off / unavailable / unknown, so HA restarts don't reset or fire it.
+      - trigger: template
+        value_template: "{{ not is_state('binary_sensor.meshcore_%%R_ID%%_online_%%R_SLUG%%', 'on') }}"
+        for: "03:00:00"
+    actions:
+      - action: notify.%%NOTIFY%%
+        data:
+          title: "📡 Repeater offline"
+          message: >
+            %%R_NAME%% hasn't answered for 3 hours.
+            Last battery reading: {{ states('sensor.meshcore_%%R_ID%%_battery_percentage_%%R_SLUG%%') }}%
+            ({{ states('sensor.meshcore_%%R_ID%%_bat_%%R_SLUG%%') }} V).
+          data:
+            tag: meshcore-repeater-offline
+            url: /dashboard-meshcore/repeater
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.meshcore_repeater_offline_alerted
+
+  - id: meshcore_repeater_back_online
+    alias: MeshCore - repeater back online
+    description: Follow-up to the offline alert once %%R_NAME%% answers again.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.meshcore_%%R_ID%%_online_%%R_SLUG%%
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.meshcore_repeater_offline_alerted
+        state: "on"
+    actions:
+      - action: notify.%%NOTIFY%%
+        data:
+          title: "📡 Repeater back online"
+          message: >
+            %%R_NAME%% is answering again.
+            Battery: {{ states('sensor.meshcore_%%R_ID%%_battery_percentage_%%R_SLUG%%') }}%.
+          data:
+            tag: meshcore-repeater-offline
+            url: /dashboard-meshcore/repeater
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.meshcore_repeater_offline_alerted
+
+  - id: meshcore_repeater_battery_low
+    alias: MeshCore - repeater battery low
+    description: Notify me when %%R_NAME%%'s battery drops below 25%.
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.meshcore_%%R_ID%%_battery_percentage_%%R_SLUG%%
+        below: 25
+        for: "00:10:00"
+    actions:
+      - action: notify.%%NOTIFY%%
+        data:
+          title: "🔋 Repeater battery low"
+          message: >
+            %%R_NAME%% battery is at
+            {{ states('sensor.meshcore_%%R_ID%%_battery_percentage_%%R_SLUG%%') }}%
+            ({{ states('sensor.meshcore_%%R_ID%%_bat_%%R_SLUG%%') }} V).
+            The solar panel may not be keeping up.
+          data:
+            tag: meshcore-repeater-battery
+            url: /dashboard-meshcore/repeater
+
+input_boolean:
+  meshcore_repeater_offline_alerted:
+    name: MeshCore repeater offline alert sent
+    icon: mdi:bell-alert

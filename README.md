@@ -28,7 +28,7 @@ Names, messages, routes and the map are blacked out.
 | **Network** | Advert buttons for the companion and the repeater. Status of the companion and repeater. Recently heard nodes with the path, distance and SNR of each advert. A map of repeaters. |
 | **Repeater** | Battery, noise floor (48 h and 30 days), SNR/RSSI, traffic rates, errors, firmware. |
 | **Trace** | Trace to any repeater along a route you've already heard it on, or build a route hop by hop from a repeater dropdown. Results show each link's distance and SNR, with ✅ / ⚠️ weak / ❌. |
-| **CLI** | A terminal for the companion (API commands such as `get_bat`, `set_tx_power 22`) and the repeater (`get tx`, `set tx 8`, `neighbors`…), with one-tap quick commands and a 🔑 Login button. A Contacts tab adds or removes nodes you've heard. A Channels tab adds hashtag or private channels (and can generate keys) or removes them. |
+| **CLI** | A terminal for the companion (API commands such as `get_bat`, `set_tx_power 22`) and the repeater (`get tx`, `set tx 8`, `neighbors`…), with one-tap quick commands (including a status check of your repeater's packet counters) and a 🔑 Login button. A Contacts tab adds or removes nodes you've heard. A Channels tab adds hashtag or private channels (and can generate keys) or removes them. |
 
 Plus automations:
 - Phone notification when the repeater has been offline for 3 hours, another when it's back, and one when its battery drops below 25%.
@@ -75,7 +75,7 @@ Plus automations:
 
 5. **Register the two cards** in Settings → Dashboards → ⋮ → Resources → Add resource, choosing *JavaScript module* for each:
    - `/local/meshcore-compose-card.js?v=1`
-   - `/local/meshcore-cli-card.js?v=2`
+   - `/local/meshcore-cli-card.js?v=3`
 
    If you don't see Resources, turn on Advanced mode in your user profile.
 
@@ -93,6 +93,7 @@ Plus automations:
 - **CLI, repeater:** if commands get "no reply" after the repeater reboots, tap 🔑 Login. Replies come back over the mesh in a few seconds.
   - `clock sync` only moves the clock *forward*. "clock cannot go backwards" means the clock is already right or ahead.
   - The browser can remember the password (stored on that device only).
+- **CLI, repeater status:** on the companion side, the 📡 *status* button asks the repeater for its counters. If `sent_flood` goes up after you send a message, the repeater relayed it, even when the feed shows 0 repeats (the repeat was just late or missed).
 - **CLI, companion:** the companion has no text CLI. These are the integration's API commands, e.g.:
   - `send_device_query`
   - `get_bat`

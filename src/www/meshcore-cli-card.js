@@ -101,8 +101,11 @@ class MeshcoreCliCard extends HTMLElement {
     });
     return res && res.response;
   }
-  async _exec(command) {
-    const r = await this._svc("execute_command", { command });
+  async _exec(command, record = false) {
+    // record=true logs the command + reply as a meshcore_cli_response event in HA
+    // (never for logins, passwords or channel keys).
+    const rec = record && !/send_login|password|set_channel|prv\.key/i.test(command);
+    const r = await this._svc("execute_command", rec ? { command, record_to_console: true } : { command });
     const err = r == null ? "No response (command unknown or radio not connected)"
       : (typeof r === "object" && r.error) ? (r.detail || r.message || r.error) : null;
     return { r, err };
@@ -161,7 +164,7 @@ class MeshcoreCliCard extends HTMLElement {
     const command = t.kind === "repeater" ? `send_cmd ${t.prefix} ${q(cmd)}` : cmd;
     this._setBusy(true);
     try {
-      const { r, err } = await this._exec(command);
+      const { r, err } = await this._exec(command, true);
       if (t.kind === "repeater") {
         if (err) { this._push("err", String(err), t.name); this._setBusy(false); return; }
         this._push("info", "sent — waiting for reply over the mesh…", t.name);
@@ -608,7 +611,10 @@ class MeshcoreCliCard extends HTMLElement {
     const kind = this._target.kind;
     this._loginBtn.hidden = kind !== "repeater";
     this._chips.innerHTML = "";
-    for (const [label, cmd] of QUICK[kind]) {
+    const extra = kind === "companion"
+      ? this._targets.filter((x) => x.kind === "repeater").map((x) => [`📡 ${x.name} status`, `req_status_sync ${x.prefix}`])
+      : [];
+    for (const [label, cmd] of [...extra, ...QUICK[kind]]) {
       const b = document.createElement("button");
       b.className = "chip";
       b.textContent = label;

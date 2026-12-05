@@ -3,9 +3,10 @@
   mc_hops(path, size): split a MeshCore packet path (hex string of repeater
   hash prefixes, `size` bytes each) into hops and resolve each one against the
   known MeshCore contacts (repeaters / room servers). Returns a JSON list:
-    [{"h": "a8d3", "n": "My Repeater", "lat": 40.71, "lon": -74.00, "c": 1}, ...]
+    [{"h": "a8d3", "n": "My Repeater", "lat": 40.71, "lon": -74.00, "c": 1, "alt": []}, ...]
   "c" = number of contacts whose key starts with that hash (c>1 = ambiguous;
-  c=0 = unknown repeater, n="?").
+  c=0 = unknown repeater, n="?"). "alt" = other plausible matches for an
+  ambiguous hop ({"n","lat","lon"}, nearest first, max 3).
 
   Ambiguous hops are resolved geographically, walking back from home: the last
   hop is the repeater our radio heard, so it must be near home, and each
@@ -29,7 +30,7 @@
 {%- for j in range(n) -%}
   {%- set i = n - 1 - j -%}
   {%- set h = path[i * w:(i + 1) * w] -%}
-  {%- set hit = namespace(best=none, lat=none, lon=none, d=999999, c=0) -%}
+  {%- set hit = namespace(best=none, lat=none, lon=none, d=999999, c=0, all=[]) -%}
   {%- for s in nodes -%}
     {%- if (s.attributes.get('pubkey_prefix') | string | lower).startswith(h) -%}
       {%- set hit.c = hit.c + 1 -%}
@@ -37,6 +38,8 @@
       {%- set lo = s.attributes.get('adv_lon') | float(0) -%}
       {%- set has = la != 0 or lo != 0 -%}
       {%- set dd = distance(ref.lat, ref.lon, la, lo) | float(99999) if has else 99999 -%}
+      {%- set hit.all = hit.all + [{'n': s.attributes.get('adv_name') or h, 'lat': la if has else none,
+                                    'lon': lo if has else none, 'd': dd}] -%}
       {%- if hit.best is none or dd < hit.d -%}
         {%- set hit.best = s -%}
         {%- set hit.d = dd -%}
@@ -45,11 +48,22 @@
       {%- endif -%}
     {%- endif -%}
   {%- endfor -%}
+  {#- Other plausible matches for an ambiguous hop: about as close to the
+      next hop as the best guess (within 1.6x + 10), nearest first, max 3. -#}
+  {%- set alt = namespace(l=[]) -%}
+  {%- if hit.c > 1 and hit.d < 99999 -%}
+    {%- for a in hit.all | sort(attribute='d') -%}
+      {%- if a.d < 99999 and a.d <= hit.d * 1.6 + 10 and a.n != (hit.best.attributes.get('adv_name') or h)
+            and alt.l | length < 3 -%}
+        {%- set alt.l = alt.l + [{'n': a.n, 'lat': a.lat, 'lon': a.lon}] -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
   {%- if hit.best is not none -%}
     {%- set ns.out = [{
         'h': h,
         'n': hit.best.attributes.get('adv_name') or h,
-        'lat': hit.lat, 'lon': hit.lon, 'c': hit.c}] + ns.out -%}
+        'lat': hit.lat, 'lon': hit.lon, 'c': hit.c, 'alt': alt.l}] + ns.out -%}
     {%- if hit.lat is not none -%}
       {%- set ref.lat = hit.lat -%}
       {%- set ref.lon = hit.lon -%}
@@ -66,12 +80,19 @@
 {% macro mc_route_md(hops) -%}
 {%- set parts = namespace(s=[]) -%}
 {%- for p in hops or [] -%}
-  {%- set label = p.n ~ ('?' if p.c > 1 else '') if p.n != '?' else '[' ~ p.h ~ ']' -%}
+  {#- "?" = another repeater could plausibly be this hop (listed after it).
+      Older entries without "alt" fall back to "more than one shares the ID". -#}
+  {%- set amb = (p.alt | length > 0) if p.alt is defined else p.c > 1 -%}
+  {%- set label = p.n ~ ('?' if amb else '') if p.n != '?' else '[' ~ p.h ~ ']' -%}
   {%- if p.lat is not none -%}
-    {%- set parts.s = parts.s + ['[' ~ label ~ '](https://www.google.com/maps?q=' ~ p.lat ~ ',' ~ p.lon ~ ')'] -%}
-  {%- else -%}
-    {%- set parts.s = parts.s + [label] -%}
+    {%- set label = '[' ~ label ~ '](https://www.google.com/maps?q=' ~ p.lat ~ ',' ~ p.lon ~ ')' -%}
   {%- endif -%}
+  {#- ambiguous hop: list the other plausible repeaters after the best guess -#}
+  {%- set alts = namespace(s=[]) -%}
+  {%- for a in p.get('alt') or [] -%}
+    {%- set alts.s = alts.s + [('[' ~ a.n ~ '](https://www.google.com/maps?q=' ~ a.lat ~ ',' ~ a.lon ~ ')') if a.lat is not none else a.n] -%}
+  {%- endfor -%}
+  {%- set parts.s = parts.s + [label ~ ((' <sub>or ' ~ alts.s | join(' / ') ~ '</sub>') if alts.s else '')] -%}
 {%- endfor -%}
 {{- parts.s | join(' → ') -}}
 {%- endmacro %}

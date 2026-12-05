@@ -1,0 +1,121 @@
+# MeshCore "Find a repeater" (MeshCore dashboard, Network tab).
+# Search box narrows the dropdown; picking a repeater moves the
+# sensor.meshcore_found_repeater pin, and the map card zooms to it + home.
+
+input_text:
+  meshcore_find_search:
+    name: Search repeaters
+    icon: mdi:magnify
+    max: 50
+    initial: ""
+
+input_select:
+  meshcore_find_pick:
+    name: Repeater
+    icon: mdi:radio-tower
+    options:
+      - "(loading…)"
+
+script:
+  meshcore_find_apply:
+    alias: MeshCore - find repeater (apply search)
+    icon: mdi:magnify
+    mode: restart
+    sequence:
+      - action: automation.trigger
+        target:
+          entity_id: automation.meshcore_find_repeater_list
+        data:
+          skip_condition: true
+
+  meshcore_find_clear:
+    alias: MeshCore - find repeater (clear search)
+    icon: mdi:close-circle
+    mode: restart
+    sequence:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.meshcore_find_search
+        data:
+          value: ""
+
+automation:
+  - id: meshcore_find_repeater_list
+    alias: MeshCore - find repeater list
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+        id: start
+      - trigger: time_pattern
+        minutes: "/30"
+      - trigger: state
+        entity_id: input_text.meshcore_find_search
+    actions:
+      - if:
+          - condition: trigger
+            id: start
+        then:
+          - delay: 40
+      - variables:
+          q: "{{ states('input_text.meshcore_find_search') | lower | trim }}"
+          opts: >
+            {% set ns = namespace(o=[]) %}
+            {% for s in states.binary_sensor
+                 | selectattr('attributes.pubkey_prefix', 'defined')
+                 | selectattr('attributes.node_type_str', 'defined')
+                 | selectattr('attributes.node_type_str', 'in', ['Repeater', 'Room Server']) %}
+              {% set n = s.attributes.get('adv_name') or '?' %}
+              {% set k = (s.attributes.pubkey_prefix | string | lower)[:6] %}
+              {% set la = s.attributes.get('adv_lat') | float(0) %}
+              {% set lo = s.attributes.get('adv_lon') | float(0) %}
+              {% if (la != 0 or lo != 0) and (q in ['', 'unknown'] or q in n | lower or k.startswith(q)) %}
+                {% set ns.o = ns.o + [n ~ ' [' ~ k ~ '] · ' ~ (distance(la, lo) | round(0) | int) ~ ' mi'] %}
+              {% endif %}
+            {% endfor %}
+            {% set o = ns.o | unique | sort(case_sensitive=false) | list %}
+            {{ o if o else ['No repeaters match "' ~ q ~ '"'] }}
+          keep: "{{ states('input_select.meshcore_find_pick') }}"
+      - action: input_select.set_options
+        target:
+          entity_id: input_select.meshcore_find_pick
+        data:
+          options: "{{ opts }}"
+      # keep the current pick if it is still in the list
+      - if:
+          - condition: template
+            value_template: "{{ keep in opts }}"
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.meshcore_find_pick
+            data:
+              option: "{{ keep }}"
+
+template:
+  - sensor:
+      - name: MeshCore found repeater
+        unique_id: meshcore_found_repeater
+        icon: mdi:radio-tower
+        state: >
+          {% set p = states('input_select.meshcore_find_pick') %}
+          {{ (p.split(' [')[0] if ' [' in p else 'none')[:250] }}
+        attributes:
+          key: >
+            {{ states('input_select.meshcore_find_pick') | regex_findall_index('\[([0-9a-f]{6})\]') if
+               states('input_select.meshcore_find_pick') is search('\[[0-9a-f]{6}\]') else none }}
+          latitude: >
+            {% from 'meshcore.jinja' import mc_contact %}
+            {% set p = states('input_select.meshcore_find_pick') %}
+            {% set k = p | regex_findall_index('\[([0-9a-f]{6})\]') if p is search('\[[0-9a-f]{6}\]') else '' %}
+            {{ (mc_contact(k, none) | from_json).get('lat') if k else none }}
+          longitude: >
+            {% from 'meshcore.jinja' import mc_contact %}
+            {% set p = states('input_select.meshcore_find_pick') %}
+            {% set k = p | regex_findall_index('\[([0-9a-f]{6})\]') if p is search('\[[0-9a-f]{6}\]') else '' %}
+            {{ (mc_contact(k, none) | from_json).get('lon') if k else none }}
+          node_type: >
+            {% from 'meshcore.jinja' import mc_contact %}
+            {% set p = states('input_select.meshcore_find_pick') %}
+            {% set k = p | regex_findall_index('\[([0-9a-f]{6})\]') if p is search('\[[0-9a-f]{6}\]') else '' %}
+            {{ (mc_contact(k, none) | from_json).get('type') if k else none }}

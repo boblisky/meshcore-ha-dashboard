@@ -25,7 +25,7 @@ Names, messages, routes and the map are blacked out.
 | Tab | What's on it |
 |---|---|
 | **Messages** | Multi-line compose box (byte counter, Ctrl/Cmd+Enter to send). One merged feed of channel messages and DMs (🔒). For each message: the hops it took (repeater names, linked to a map), its total distance, SNR, and for your own messages how many repeaters relayed it. A filter (All / Mentions of me / Direct messages / a channel / one person), and switches for phone notifications. |
-| **Network** | Advert buttons for the companion and the repeater. Status of the companion and repeater. Recently heard nodes with the path, distance and SNR of each advert. A map of repeaters. |
+| **Network** | Advert buttons for the companion and the repeater. Status of the companion and repeater. Recently heard nodes with the path, distance and SNR of each advert. **Find a repeater**: search by name or ID, pick one, and a map zooms to it. A map of repeaters. |
 | **Repeater** | Battery, noise floor (48 h and 30 days), SNR/RSSI, traffic rates, errors, firmware. |
 | **Trace** | Trace to any repeater along a route you've already heard it on, or build a route hop by hop from a repeater dropdown. Results show each link's distance and SNR, with ✅ / ⚠️ weak / ❌. |
 | **CLI** | A terminal for the companion (API commands such as `get_bat`, `set_tx_power 22`) and the repeater (`get tx`, `set tx 8`, `neighbors`…), with one-tap quick commands (including a status check of your repeater's packet counters) and a 🔑 Login button. A Contacts tab adds or removes nodes you've heard. A Channels tab adds hashtag or private channels (and can generate keys) or removes them. |

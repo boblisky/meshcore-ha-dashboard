@@ -19,7 +19,7 @@ template:
         icon: mdi:message-text-clock
         state: >
           {% set n = this.attributes.messages | default([]) | length %}
-          {{ n if trigger.id == 'upd' else [n + 1, 60] | min }}
+          {{ n if trigger.id == 'upd' else [n + 1, 360] | min }}
         attributes:
           messages: >
             {% from 'meshcore.jinja' import mc_hops, mc_contact %}
@@ -71,7 +71,19 @@ template:
                   'heard': none,
                   'counting': (d.get('collecting') or false) if out else false,
                   'ack': none } %}
-              {{ ([m] + prev)[:60] }}
+              {#- Separate limits so a busy Public channel can't push out other
+                  channels and DMs: newest 60 Public + newest 300 of everything else. -#}
+              {% set keep = namespace(l=[], pub=0, other=0) %}
+              {% for x in [m] + prev %}
+                {% if x.get('ch') == 'Public' and x.get('type') != 'direct' %}
+                  {% if keep.pub < 60 %}{% set keep.l = keep.l + [x] %}{% endif %}
+                  {% set keep.pub = keep.pub + 1 %}
+                {% else %}
+                  {% if keep.other < 300 %}{% set keep.l = keep.l + [x] %}{% endif %}
+                  {% set keep.other = keep.other + 1 %}
+                {% endif %}
+              {% endfor %}
+              {{ keep.l }}
             {% else %}
               {% set ns = namespace(out=[], done=false) %}
               {% for m in prev %}

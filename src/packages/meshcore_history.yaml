@@ -1,0 +1,13 @@
+# MeshCore message history search (MeshCore dashboard, History tab).
+# Searches every MeshCore message Home Assistant has recorded (as long as the
+# recorder keeps events: purge_keep_days, default 10). Needs the default
+# SQLite database. The script lives in /config/meshcore/meshcore_history.py.
+# Arguments are base64-encoded, so any search text is passed safely.
+
+shell_command:
+  meshcore_history: >-
+    python3 /config/meshcore/meshcore_history.py
+    t={{ (text | default('') | string)[:100] | base64_encode }}
+    c={{ (channel | default('') | string)[:60] | base64_encode }}
+    d={{ days | default(30) | int(30) }}
+    n={{ limit | default(200) | int(200) }}

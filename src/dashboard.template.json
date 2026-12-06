@@ -108,6 +108,17 @@
       ]
     },
     {
+      "title": "History",
+      "path": "history",
+      "icon": "mdi:history",
+      "cards": [
+        {
+          "type": "custom:meshcore-history-card",
+          "title": "Message history"
+        }
+      ]
+    },
+    {
       "title": "Network",
       "path": "network",
       "icon": "mdi:access-point-network",

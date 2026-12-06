@@ -1,11 +1,11 @@
 # MeshCore dashboard for Home Assistant
 
 A full dashboard for the [MeshCore Home Assistant integration](https://github.com/meshcore-dev/meshcore-ha):
-a message feed that shows every route, phone notifications, a list of recently heard nodes,
+a message feed that shows every route, a searchable history of every message, phone notifications, a list of recently heard nodes,
 repeater health, a path-trace tool, and a CLI for your companion and repeater. It all runs
 through the integration, so you never have to disconnect Home Assistant to change settings.
 
-It doesn't modify the integration. It's made of YAML packages, two small custom cards, and a
+It doesn't modify the integration. It's made of YAML packages, three small custom cards, a small search script, and a
 dashboard config.
 
 ## Screenshots
@@ -25,6 +25,7 @@ Names, messages, routes and the map are blacked out.
 | Tab | What's on it |
 |---|---|
 | **Messages** | Multi-line compose box (byte counter, Ctrl/Cmd+Enter to send). One merged feed of channel messages and DMs (🔒). For each message: the hops it took (repeater names, linked to a map), its total distance, SNR, and for your own messages how many repeaters relayed it. A filter (All / Mentions of me / Direct messages / a channel / one person), and switches for phone notifications. |
+| **History** | Search every message Home Assistant has recorded (as long as the recorder keeps events, `purge_keep_days`) by text, sender, channel or DMs, over the last day up to everything kept. Shows the route with repeater names, hops and SNR, and for your own messages how many repeaters relayed them. |
 | **Network** | Advert buttons for the companion and the repeater. Status of the companion and repeater. Recently heard nodes with the path, distance and SNR of each advert. **Find a repeater**: search by name or ID, pick one, and a map zooms to it. A map of repeaters. |
 | **Repeater** | Battery, noise floor (48 h and 30 days), SNR/RSSI, traffic rates, errors, firmware. |
 | **Trace** | Trace to any repeater along a route you've already heard it on, or build a route hop by hop from a repeater dropdown. Results show each link's distance and SNR, with ✅ / ⚠️ weak / ❌. |
@@ -42,6 +43,7 @@ Plus automations:
   - [card-mod](https://github.com/thomasloven/lovelace-card-mod), which makes the long lists scroll.
   - [apexcharts-card](https://github.com/RomRider/apexcharts-card), for the noise-floor charts on the Repeater tab.
   - [auto-entities](https://github.com/thomasloven/lovelace-auto-entities), optional, which fills the repeater map automatically.
+- For the History tab: Home Assistant's default SQLite database (not MariaDB/PostgreSQL). The feed keeps the newest 60 Public messages and 300 others; History searches everything older.
 - For notifications: the Home Assistant Companion app on your phone, which provides an action like `notify.mobile_app_your_phone`.
 
 ## Install
@@ -63,6 +65,7 @@ Plus automations:
    output/config/packages/*          ->  /config/packages/
    output/config/custom_templates/*  ->  /config/custom_templates/
    output/config/www/*               ->  /config/www/
+   output/config/meshcore/*          ->  /config/meshcore/
    ```
 
 3. **Edit `configuration.yaml`.** Merge in `output/configuration_snippet.yaml`, which:
@@ -73,9 +76,10 @@ Plus automations:
 
 4. **Restart Home Assistant.** This is a full restart, not a YAML reload, because new packages and `custom_templates` are only loaded at startup.
 
-5. **Register the two cards** in Settings → Dashboards → ⋮ → Resources → Add resource, choosing *JavaScript module* for each:
+5. **Register the three cards** in Settings → Dashboards → ⋮ → Resources → Add resource, choosing *JavaScript module* for each:
    - `/local/meshcore-compose-card.js?v=1`
    - `/local/meshcore-cli-card.js?v=3`
+   - `/local/meshcore-history-card.js?v=1`
 
    If you don't see Resources, turn on Advanced mode in your user profile.
 
@@ -121,9 +125,13 @@ src/packages/                YAML packages (template sensors, scripts, automatio
   meshcore_trace.yaml        trace targets/results, trace scripts, route builder
   meshcore_notify.yaml       message notifications + switches
   meshcore_alerts.yaml       repeater offline / battery alerts
+  meshcore_find.yaml         "Find a repeater" search + map pin
+  meshcore_history.yaml      shell_command used by the History tab
 src/custom_templates/meshcore.jinja   hop → repeater name/location resolver macros
 src/www/meshcore-compose-card.js     multi-line send box
 src/www/meshcore-cli-card.js         terminal / contacts / channels card
+src/www/meshcore-history-card.js     message history search card
+src/meshcore/meshcore_history.py     read-only history search (stdlib only)
 src/dashboard.template.json          dashboard layout with %%PLACEHOLDERS%%
 ```
 

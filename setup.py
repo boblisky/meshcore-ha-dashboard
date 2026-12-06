@@ -7,6 +7,7 @@ channels, then writes ready-to-copy files into ./output/:
   output/config/packages/meshcore_*.yaml      -> <HA config>/packages/
   output/config/custom_templates/meshcore.jinja -> <HA config>/custom_templates/
   output/config/www/meshcore-*.js             -> <HA config>/www/
+  output/config/meshcore/meshcore_history.py  -> <HA config>/meshcore/
   output/dashboard.yaml                       -> paste into the dashboard's Raw configuration editor
   output/configuration_snippet.yaml           -> merge into configuration.yaml
 
@@ -131,7 +132,7 @@ def main():
         skip |= {"meshcore_notify.yaml", "meshcore_alerts.yaml"}
     if not has_rep:
         skip.add("meshcore_alerts.yaml")
-    for sub in ("packages", "custom_templates", "www"):
+    for sub in ("packages", "custom_templates", "www", "meshcore"):
         os.makedirs(os.path.join(cfg, sub), exist_ok=True)
         for name in sorted(os.listdir(os.path.join(SRC, sub))):
             if name in skip:

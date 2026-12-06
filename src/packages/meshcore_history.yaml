@@ -11,3 +11,4 @@ shell_command:
     c={{ (channel | default('') | string)[:60] | base64_encode }}
     d={{ days | default(30) | int(30) }}
     n={{ limit | default(200) | int(200) }}
+    v={{ (via | default('') | string | lower)[:2000] | regex_replace('[^0-9a-f,]', '') }}

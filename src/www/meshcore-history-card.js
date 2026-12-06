@@ -1,5 +1,5 @@
 // MeshCore message history card for the MeshCore dashboard (History tab).
-// Searches every MeshCore message Home Assistant has recorded, through
+// Searches every MeshCore message (text, sender, or repeaters on the route) Home Assistant has recorded, through
 // shell_command.meshcore_history (packages/meshcore_history.yaml).
 //
 //   type: custom:meshcore-history-card
@@ -61,7 +61,7 @@ class MeshCoreHistoryCard extends HTMLElement {
       <ha-card>
         <div class="title">${esc(this._config.title || "Message history")}</div>
         <div class="bar">
-          <input id="q" placeholder="Search text or sender…" />
+          <input id="q" placeholder="Search text, sender or repeater…" />
           <select id="ch"></select>
           <select id="days">${DAYS.map(([d, l]) => `<option value="${d}" ${d === 30 ? "selected" : ""}>${l}</option>`).join("")}</select>
           <button id="go">Search</button>
@@ -95,10 +95,18 @@ class MeshCoreHistoryCard extends HTMLElement {
     const ch = this._$("ch").value;
     const days = Number(this._$("days").value);
     this._$("info").textContent = "Searching…";
+    // Repeaters whose name contains the search (or whose ID starts with it):
+    // messages routed through them match too.
+    const ql = q.toLowerCase();
+    const vias = ql.length < 2 ? [] : this._nodes().filter((x) => x.n.toLowerCase().includes(ql) ||
+      (/^[0-9a-f]{2,}$/.test(ql) && x.k.startsWith(ql)));
+    this._vias = vias.length <= 100 ? vias : [];
+    this._viaTooMany = vias.length > 100;
     try {
       const res = await this._hass.callWS({
         type: "call_service", domain: "shell_command", service: "meshcore_history",
-        service_data: { text: q, channel: ch, days, limit: LIMIT }, return_response: true,
+        service_data: { text: q, channel: ch, days, limit: LIMIT, via: this._vias.map((x) => x.k).join(",") },
+        return_response: true,
       });
       const r = res && res.response;
       if (!r || r.returncode !== 0) throw new Error((r && (r.stderr || `exit ${r.returncode}`)) || "no response");
@@ -155,11 +163,14 @@ class MeshCoreHistoryCard extends HTMLElement {
     return (x.lat || x.lon) ? `<a href="https://www.google.com/maps?q=${x.lat},${x.lon}" target="_blank" rel="noopener">${esc(x.n)}</a>` : esc(x.n);
   }
 
-  _route(path) {
+  _route(path, hit = []) {
     const hops = this._hops(path);
     if (!hops.length) return "";
-    return hops.map((p) => !p.best ? `[${esc(p.h)}]`
-      : this._link(p.best) + (p.alt.length ? `? <small>or ${p.alt.map((a) => this._link(a)).join(" / ")}</small>` : "")).join(" → ");
+    return hops.map((p) => {
+      const s = !p.best ? `[${esc(p.h)}]`
+        : this._link(p.best) + (p.alt.length ? `? <small>or ${p.alt.map((a) => this._link(a)).join(" / ")}</small>` : "");
+      return hit.includes(p.h) ? `<mark>${s}</mark>` : s;
+    }).join(" → ");
   }
 
   _render(d, q) {
@@ -172,16 +183,22 @@ class MeshCoreHistoryCard extends HTMLElement {
     const span = DAYS.find(([x]) => x === d.days);
     this._$("info").textContent = d.total === 0 ? "No messages found."
       : `${d.total} message${d.total === 1 ? "" : "s"} found (${span ? span[1].toLowerCase() : d.days + " days"})` +
-        (d.total > d.shown ? `, showing the newest ${d.shown}. Narrow the search to see older ones.` : ".");
+        (d.total > d.shown ? `, showing the newest ${d.shown}. Narrow the search to see older ones.` : ".") +
+      (this._vias.length ? ` Includes messages via ${this._vias.length === 1 ? "repeater" : this._vias.length + " repeaters"}: ` +
+        this._vias.slice(0, 5).map((x) => x.n).join(", ") + (this._vias.length > 5 ? ", …" : "") +
+        " (highlighted on the route)." : "") +
+      (this._viaTooMany ? " (Too many repeaters match to search routes; type more of the name.)" : "");
     this._$("list").innerHTML = d.messages.map((m) => {
       const when = new Date(m.t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
       const where = m.dm ? `🔒 ${m.out ? "to " + esc(m.to || "?") : "DM"}` : `<span class="ch">#${esc(m.ch)}</span>`;
       let route = "";
       if (m.out) {
-        const via = [...new Set((m.via || []).map((v) => { const h = this._hops(v); const l = h[h.length - 1]; return l ? (l.best ? this._link(l.best) : `[${esc(l.h)}]`) : null; }).filter(Boolean))];
+        const hit = m.hit || [];
+        const via = [...new Set((m.via || []).map((v) => { const h = this._hops(v); const l = h[h.length - 1]; if (!l) return null;
+          const s = l.best ? this._link(l.best) : `[${esc(l.h)}]`; return hit.includes(l.h) ? `<mark>${s}</mark>` : s; }).filter(Boolean))];
         route = m.heard == null ? "" : `📡 relayed by ${m.heard} repeater${m.heard === 1 ? "" : "s"}${via.length ? " · heard via " + via.join(", ") : ""}`;
       } else {
-        const r = this._route(m.path);
+        const r = this._route(m.path, m.hit || []);
         const bits = [];
         if (r) bits.push(`📍 ${r}`); else if (m.hc === 0) bits.push("📶 heard directly");
         if (m.hc != null) bits.push(`${m.hc} hop${m.hc === 1 ? "" : "s"}`);

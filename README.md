@@ -25,7 +25,7 @@ Names, messages, routes and the map are blacked out.
 | Tab | What's on it |
 |---|---|
 | **Messages** | Multi-line compose box (byte counter, Ctrl/Cmd+Enter to send). One merged feed of channel messages and DMs (🔒). For each message: the hops it took (repeater names, linked to a map), its total distance, SNR, and for your own messages how many repeaters relayed it. A filter (All / Mentions of me / Direct messages / a channel / one person), and switches for phone notifications. |
-| **History** | Search every message Home Assistant has recorded (as long as the recorder keeps events, `purge_keep_days`) by text, sender, channel or DMs, over the last day up to everything kept. Shows the route with repeater names, hops and SNR, and for your own messages how many repeaters relayed them. |
+| **History** | Search every message Home Assistant has recorded (as long as the recorder keeps events, `purge_keep_days`) by text, sender, a repeater on the route (by name or ID), channel or DMs, over the last day up to everything kept. Shows the route with repeater names, hops and SNR, and for your own messages how many repeaters relayed them. |
 | **Network** | Advert buttons for the companion and the repeater. Status of the companion and repeater. Recently heard nodes with the path, distance and SNR of each advert. **Find a repeater**: search by name or ID, pick one, and a map zooms to it. A map of repeaters. |
 | **Repeater** | Battery, noise floor (48 h and 30 days), SNR/RSSI, traffic rates, errors, firmware. |
 | **Trace** | Trace to any repeater along a route you've already heard it on, or build a route hop by hop from a repeater dropdown. Results show each link's distance and SNR, with ✅ / ⚠️ weak / ❌. |
@@ -79,7 +79,7 @@ Plus automations:
 5. **Register the three cards** in Settings → Dashboards → ⋮ → Resources → Add resource, choosing *JavaScript module* for each:
    - `/local/meshcore-compose-card.js?v=1`
    - `/local/meshcore-cli-card.js?v=3`
-   - `/local/meshcore-history-card.js?v=1`
+   - `/local/meshcore-history-card.js?v=2`
 
    If you don't see Resources, turn on Advanced mode in your user profile.
 
